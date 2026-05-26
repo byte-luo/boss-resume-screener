@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         BOSS直聘AI简历初筛助手
-// @namespace    http://tampermonkey.net/
+// @namespace    https://greasyfork.org/users/your-user-id
 // @version      1.0.0
-// @description  自动分析BOSS直聘在线简历，AI初筛不匹配的候选人
+// @description  自动分析BOSS直聘在线简历，AI初筛不匹配的候选人，支持图形化配置岗位规则
 // @author       You
 // @match        https://www.zhipin.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
 // @connect      api.deepseek.com
+// @updateURL    https://greasyfork.org/scripts/xxxxx/code.user.js
+// @downloadURL  https://greasyfork.org/scripts/xxxxx/code.user.js
 // @license      MIT
 // ==/UserScript==
 
