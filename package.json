@@ -1,0 +1,7 @@
+{
+  "name": "boss-resume-screener",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node tests/run-tests.js"
+  }
+}
