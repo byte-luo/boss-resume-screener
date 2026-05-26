@@ -4,7 +4,9 @@
 // @version      1.0.0
 // @description  自动分析BOSS直聘在线简历，AI初筛不匹配的候选人，支持图形化配置岗位规则
 // @author       You
-// @match        https://www.zhipin.com/*
+// @include      https://www.zhipin.com/*
+// @include      https://zhipin.com/*
+// @include      https://*.zhipin.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
@@ -71,46 +73,32 @@ function validateConfig(config) {
 }
 
 function buildPrompt(config, resumeText) {
-    const enabledAutoReject = [];
-    const autoRejectLabels = {
-        skillIrrelevant: '技能完全不相关',
-        yearsTooLow: '工作年限低于要求',
-        yearsTooHigh: '工作年限高于要求',
-        educationMismatch: '学历不匹配',
-        cityMismatch: '城市不匹配'
-    };
-    for (const key in autoRejectLabels) {
-        if (config.autoRejectIf && config.autoRejectIf[key]) {
-            enabledAutoReject.push(autoRejectLabels[key]);
-        }
+    const autoReject = config.autoRejectIf || {};
+    const rejectRules = [];
+    if (autoReject.skillIrrelevant) rejectRules.push('技能不相关');
+    if (autoReject.yearsTooLow) rejectRules.push('年限过低');
+    if (autoReject.yearsTooHigh) rejectRules.push('年限过高');
+    if (autoReject.educationMismatch) rejectRules.push('学历不符');
+    if (autoReject.cityMismatch) rejectRules.push('城市不符');
+
+    const eduLevels = ['不限', '大专', '本科', '硕士'];
+    const eduIdx = eduLevels.indexOf(config.requiredEducation);
+    let eduText = config.requiredEducation;
+    if (eduIdx > 0) {
+        eduText = eduLevels.slice(eduIdx).join('、') + '（最低' + config.requiredEducation + '，及以上均接受）';
     }
 
-    const parts = [
-        '你是一位资深HR，请根据以下招聘要求对候选人简历进行初筛。',
-        '',
-        '【职位要求】',
-        `职位名称：${config.jobTitle || '未指定'}`,
-        `必备技能：${(config.requiredSkills || []).join('、') || '无'}`,
-        `技能匹配模式：${config.skillMatchMode === 'all' ? '必须全部具备' : '具备任意一项即可'}`,
-        `工作年限：最低 ${config.minYears} 年` + (config.maxYears !== -1 ? `，最高 ${config.maxYears} 年` : '，无上限'),
-        `学历要求：${config.requiredEducation || '不限'}`,
-        `目标城市：${(config.targetCities || []).join('、') || '不限'}`,
-        '',
-        '【自动淘汰规则】',
-        ...(enabledAutoReject.length > 0 ? enabledAutoReject : ['无']),
-        '',
-        '【简历内容】',
-        resumeText || '',
-        '',
-        '【筛选指令】',
-        '请严格按照职位要求进行筛选，宁可错杀也不要放过不匹配的简历。',
-        '请输出JSON格式，包含以下三个字段：',
-        '- worth_viewing（布尔值）：是否值得进一步查看',
-        '- reason（字符串）：筛选结论的简要说明',
-        '- concerns（字符串）：存在的顾虑或风险，没有则留空'
-    ];
+    return `岗位：${config.jobTitle || '未指定'}
+技能：${(config.requiredSkills || []).join(',') || '无'}（${config.skillMatchMode === 'all' ? '需全部命中' : '任一中即可'}）
+年限：最低${config.minYears}年${config.maxYears > 0 ? '，最高' + config.maxYears + '年' : '，无上限'}
+学历：${eduText}
+城市：${(config.targetCities || []).join(',') || '不限'}
+淘汰规则：${rejectRules.join(',') || '无'}
 
-    return parts.join('\n');
+简历：
+${resumeText}
+
+注意：1）如简历未明确写"X年经验"，请根据每段工作经历的起止时间计算总年限（如2019.07-至今=3年）；2）学历要求为最低要求，达到或超过该学历均视为满足。严格按规则判断，不匹配直接淘汰。只返回JSON：{"worth_viewing":bool,"reason":"str","concerns":"str"}`;
 }
 
 function parseAIResponse(rawText) {
@@ -192,11 +180,11 @@ if (typeof module !== 'undefined' && module.exports) {
             requiredEducation: document.querySelector('#ai-screener-education').value,
             targetCities: document.querySelector('#ai-screener-cities').value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
             autoRejectIf: {
-                skillIrrelevant: true,
-                yearsTooLow: true,
-                yearsTooHigh: false,
-                educationMismatch: true,
-                cityMismatch: true
+                skillIrrelevant: document.querySelector('#ai-screener-ar-skill').checked,
+                yearsTooLow: document.querySelector('#ai-screener-ar-years-low').checked,
+                yearsTooHigh: document.querySelector('#ai-screener-ar-years-high').checked,
+                educationMismatch: document.querySelector('#ai-screener-ar-edu').checked,
+                cityMismatch: document.querySelector('#ai-screener-ar-city').checked
             },
             enableQuickReply: document.querySelector('#ai-screener-enable-reply').checked,
             quickReplyText: document.querySelector('#ai-screener-reply-text').value.trim()
@@ -221,27 +209,40 @@ if (typeof module !== 'undefined' && module.exports) {
     // ==========================================
 
     const ANALYZED_CACHE = new Map();
+    const ANALYZING_SET = new Set();
+    const DETECTION_FAILED = new Set();
 
     function getCandidateId() {
+        // 优先从URL参数取uid
         const urlMatch = location.href.match(/[?&]uid=([^&#]+)/);
         if (urlMatch) return decodeURIComponent(urlMatch[1]);
 
-        const dataEl = document.querySelector('[data-uid], [data-user-id]');
-        if (dataEl) {
-            return dataEl.getAttribute('data-uid') || dataEl.getAttribute('data-user-id') || location.href;
+        // 只在简历容器里找data-uid，不碰页面其他元素
+        const container = document.querySelector('.resume-content, .geek-resume, .chat-resume-panel, .resume-detail, .detail-card');
+        if (container) {
+            const uid = container.getAttribute('data-uid') || container.getAttribute('data-user-id');
+            if (uid) return uid;
         }
 
+        // 兜底：用完整URL，避免读取页面上其他动态data-uid
         return location.href;
     }
 
+    function isResumeUrl() {
+        // URL 预检：只在疑似简历页面才做 DOM 检测，避免在聊天列表页空转
+        return /[?&]uid=/.test(location.href) ||
+               /\/geek\/chat/.test(location.href) ||
+               /\/geek\/resume/.test(location.href) ||
+               /\/boss\/recommend/.test(location.href) ||
+               /\/chat\//.test(location.href);
+    }
+
     function isResumePage() {
-        const bodyText = document.body ? document.body.innerText : '';
-        const hasResumeSections = /工作经历|项目经历|教育经历/.test(bodyText);
-
-        const nameEl = document.querySelector('.name, .geek-name, .resume-name, h1');
-        const hasName = !!(nameEl && nameEl.innerText.trim());
-
-        return hasResumeSections && hasName;
+        const container = document.querySelector('.resume-content, .geek-resume, .chat-resume-panel, .resume-detail, .detail-card');
+        if (!container) return false;
+        const text = container.innerText || '';
+        const hasResumeSections = /工作经历|项目经历|教育经历/.test(text);
+        return hasResumeSections && text.length > 100;
     }
 
     // ==========================================
@@ -271,29 +272,21 @@ if (typeof module !== 'undefined' && module.exports) {
                 return;
             }
 
-            const observer = new MutationObserver(() => {
+            let checks = 0;
+            const maxChecks = 100; // 100 × 100ms = 10 秒
+
+            const interval = setInterval(function() {
+                checks++;
                 if (isResumePage()) {
-                    observer.disconnect();
+                    clearInterval(interval);
                     resolve(true);
+                    return;
                 }
-            });
-
-            if (document.body) {
-                observer.observe(document.body, { childList: true, subtree: true });
-            } else {
-                // body 尚未就绪时短暂等待后再尝试
-                document.addEventListener('DOMContentLoaded', function onDom() {
-                    document.removeEventListener('DOMContentLoaded', onDom);
-                    if (document.body) {
-                        observer.observe(document.body, { childList: true, subtree: true });
-                    }
-                });
-            }
-
-            setTimeout(() => {
-                observer.disconnect();
-                resolve(false);
-            }, 10000);
+                if (checks >= maxChecks) {
+                    clearInterval(interval);
+                    resolve(false);
+                }
+            }, 100);
         });
     }
 
@@ -302,6 +295,19 @@ if (typeof module !== 'undefined' && module.exports) {
     // ==========================================
 
     function callDeepSeek(config, prompt, onSuccess, onError) {
+        // 本地调试模式：在 file:// 协议下直接返回模拟结果，避免跨域错误
+        if (typeof location !== 'undefined' && location.protocol === 'file:') {
+            console.log('[AI简历筛选] 本地调试模式：模拟API响应');
+            setTimeout(function() {
+                onSuccess({
+                    worth_viewing: true,
+                    reason: '本地调试：简历内容与岗位匹配（模拟结果）',
+                    concerns: ''
+                });
+            }, 600);
+            return;
+        }
+
         GM_xmlhttpRequest({
             method: 'POST',
             url: 'https://api.deepseek.com/chat/completions',
@@ -315,8 +321,8 @@ if (typeof module !== 'undefined' && module.exports) {
                     { role: 'system', content: '你是一位资深HR，请根据职位要求对候选人简历进行初筛，输出JSON格式结果。' },
                     { role: 'user', content: prompt }
                 ],
-                temperature: 0.3,
-                max_tokens: 500
+                temperature: 0.1,
+                max_tokens: 300
             }),
             timeout: config.apiTimeout || 15000,
             onload: function(response) {
@@ -546,17 +552,40 @@ if (typeof module !== 'undefined' && module.exports) {
                     <input type="number" id="ai-screener-max-years" min="-1" placeholder="不限">
                 </div>
                 <div class="form-group">
-                    <label for="ai-screener-education">学历要求</label>
+                    <label for="ai-screener-education">最低学历要求</label>
                     <select id="ai-screener-education">
                         <option value="不限">不限</option>
-                        <option value="大专">大专</option>
-                        <option value="本科">本科</option>
-                        <option value="硕士">硕士</option>
+                        <option value="大专">大专及以上</option>
+                        <option value="本科">本科及以上</option>
+                        <option value="硕士">硕士及以上</option>
                     </select>
                 </div>
                 <div class="form-group">
                     <label for="ai-screener-cities">目标城市（逗号分隔）</label>
                     <input type="text" id="ai-screener-cities" placeholder="例如：北京, 上海">
+                </div>
+                <div class="form-group">
+                    <label style="font-weight:600;color:#333;">自动淘汰条件</label>
+                    <div class="checkbox-group" style="margin-top:4px;">
+                        <input type="checkbox" id="ai-screener-ar-skill" checked>
+                        <label for="ai-screener-ar-skill">技能不相关</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="ai-screener-ar-years-low" checked>
+                        <label for="ai-screener-ar-years-low">年限过低</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="ai-screener-ar-years-high">
+                        <label for="ai-screener-ar-years-high">年限过高</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="ai-screener-ar-edu" checked>
+                        <label for="ai-screener-ar-edu">学历不符</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="ai-screener-ar-city" checked>
+                        <label for="ai-screener-ar-city">城市不符</label>
+                    </div>
                 </div>
                 <div class="form-group checkbox-group">
                     <input type="checkbox" id="ai-screener-enable-reply" checked>
@@ -592,6 +621,12 @@ if (typeof module !== 'undefined' && module.exports) {
         document.getElementById('ai-screener-max-years').value = config.maxYears !== -1 ? config.maxYears : '';
         document.getElementById('ai-screener-education').value = config.requiredEducation || '不限';
         document.getElementById('ai-screener-cities').value = (config.targetCities || []).join(', ');
+        const ar = config.autoRejectIf || {};
+        document.getElementById('ai-screener-ar-skill').checked = ar.skillIrrelevant !== false;
+        document.getElementById('ai-screener-ar-years-low').checked = ar.yearsTooLow !== false;
+        document.getElementById('ai-screener-ar-years-high').checked = ar.yearsTooHigh === true;
+        document.getElementById('ai-screener-ar-edu').checked = ar.educationMismatch !== false;
+        document.getElementById('ai-screener-ar-city').checked = ar.cityMismatch !== false;
         document.getElementById('ai-screener-enable-reply').checked = config.enableQuickReply !== false;
         document.getElementById('ai-screener-reply-text').value = config.quickReplyText || '';
         document.getElementById('ai-screener-errors').style.display = 'none';
@@ -644,12 +679,13 @@ if (typeof module !== 'undefined' && module.exports) {
     }
 
     function createResultCard(result, candidateId) {
-        const existing = document.getElementById('ai-screener-result-card');
-        if (existing) existing.remove();
-
-        const card = document.createElement('div');
-        card.id = 'ai-screener-result-card';
-        card.setAttribute('data-candidate-id', candidateId);
+        let card = document.getElementById('ai-screener-result-card');
+        const isNew = !card;
+        if (!card) {
+            card = document.createElement('div');
+            card.id = 'ai-screener-result-card';
+            card.setAttribute('data-candidate-id', candidateId);
+        }
 
         const isGood = result.worth_viewing === true;
         const bg = isGood ? '#e8f5e9' : '#ffebee';
@@ -671,7 +707,9 @@ if (typeof module !== 'undefined' && module.exports) {
         card.innerHTML = html;
         card.style.cssText = 'position:fixed;top:80px;right:20px;z-index:99998;max-width:320px;padding:14px 16px;border-radius:8px;border:1px solid ' + borderColor + ';background:' + bg + ';box-shadow:0 4px 12px rgba(0,0,0,0.12);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;';
 
-        document.body.appendChild(card);
+        if (isNew) {
+            document.body.appendChild(card);
+        }
 
         const quickReplyBtn = document.getElementById('ai-screener-quick-reply');
         if (quickReplyBtn) {
@@ -686,58 +724,92 @@ if (typeof module !== 'undefined' && module.exports) {
     // ==========================================
 
     function handlePageChange() {
-        const candidateId = getCandidateId();
-        if (ANALYZED_CACHE.has(candidateId)) {
-            createResultCard(ANALYZED_CACHE.get(candidateId), candidateId);
-            return;
-        }
+        try {
+            const candidateId = getCandidateId();
 
-        waitForResumeContainer().then(function(found) {
-            if (!found) {
-                console.log('[AI简历筛选] 未检测到简历容器');
+            if (ANALYZED_CACHE.has(candidateId)) {
+                if (!document.getElementById('ai-screener-result-card')) {
+                    createResultCard(ANALYZED_CACHE.get(candidateId), candidateId);
+                }
                 return;
             }
 
-            const config = loadConfig();
-            if (!config.apiKey) {
-                console.log('[AI简历筛选] 未配置API密钥，跳过分析');
+            if (ANALYZING_SET.has(candidateId) || DETECTION_FAILED.has(candidateId)) {
                 return;
             }
 
-            const resumeText = extractResumeText();
-            if (!resumeText || resumeText.length < 100) {
-                const fallback = { worth_viewing: false, reason: '简历内容过少，无法评估', concerns: '' };
-                ANALYZED_CACHE.set(candidateId, fallback);
-                createResultCard(fallback, candidateId);
-                return;
-            }
+            ANALYZING_SET.add(candidateId);
 
-            analyzeResume(config, resumeText, function(result) {
-                ANALYZED_CACHE.set(candidateId, result);
-                createResultCard(result, candidateId);
+            waitForResumeContainer().then(function(found) {
+                if (!found) {
+                    ANALYZING_SET.delete(candidateId);
+                    DETECTION_FAILED.add(candidateId);
+                    return;
+                }
+
+                const config = loadConfig();
+                if (!config.apiKey) {
+                    ANALYZING_SET.delete(candidateId);
+                    return;
+                }
+
+                const resumeText = extractResumeText();
+                if (!resumeText || resumeText.length < 100) {
+                    ANALYZING_SET.delete(candidateId);
+                    var fallback = { worth_viewing: false, reason: '简历内容过少，无法评估', concerns: '' };
+                    ANALYZED_CACHE.set(candidateId, fallback);
+                    createResultCard(fallback, candidateId);
+                    return;
+                }
+
+                analyzeResume(config, resumeText, function(result) {
+                    ANALYZING_SET.delete(candidateId);
+                    ANALYZED_CACHE.set(candidateId, result);
+                    createResultCard(result, candidateId);
+                });
             });
-        });
+        } catch (e) {
+            console.error('[AI简历筛选] handlePageChange 异常:', e);
+        }
     }
 
+    let pollTimer = null;
     function init() {
-        injectStyles();
-        createSettingsButton();
+        try {
+            if (!document.body) {
+                setTimeout(init, 200);
+                return;
+            }
+            if (document.getElementById('ai-screener-settings-btn')) return;
 
-        const observer = new MutationObserver(function() {
-            handlePageChange();
-        });
-        if (document.body) {
-            observer.observe(document.body, { childList: true, subtree: true });
-        } else {
-            document.addEventListener('DOMContentLoaded', function onDom() {
-                document.removeEventListener('DOMContentLoaded', onDom);
-                if (document.body) {
-                    observer.observe(document.body, { childList: true, subtree: true });
-                }
-            });
-        }
+            injectStyles();
+            createSettingsButton();
 
-        handlePageChange();
+            // 延迟 1 秒再启动分析轮询，让 SPA 页面完全稳定
+            setTimeout(function() {
+                try {
+                    if (pollTimer) clearInterval(pollTimer);
+
+                    var lastCandidateId = getCandidateId();
+                    pollTimer = setInterval(function() {
+                        try {
+                            var candidateId = getCandidateId();
+                            if (candidateId !== lastCandidateId) {
+                                lastCandidateId = candidateId;
+                                ANALYZED_CACHE.clear();
+                                ANALYZING_SET.clear();
+                                DETECTION_FAILED.clear();
+                                var oldCard = document.getElementById('ai-screener-result-card');
+                                if (oldCard) oldCard.remove();
+                                if (isResumeUrl()) handlePageChange();
+                            }
+                        } catch (e) {}
+                    }, 500);
+
+                    if (isResumeUrl()) handlePageChange();
+                } catch (e) {}
+            }, 1000);
+        } catch (e) {}
     }
 
     console.log('[AI简历筛选] 脚本已加载');

@@ -34,7 +34,7 @@ test('buildPrompt includes job requirements', () => {
   assertIncludes(prompt, '本科', 'prompt should include requiredEducation');
   assertIncludes(prompt, '北京', 'prompt should include targetCities');
   assertIncludes(prompt, '上海', 'prompt should include targetCities');
-  assertIncludes(prompt, '宁可错杀也不要放过不匹配的简历', 'prompt should include strict instruction');
+  assertIncludes(prompt, '不匹配直接淘汰', 'prompt should include strict instruction');
   assertIncludes(prompt, 'worth_viewing', 'prompt should request worth_viewing field');
   assertIncludes(prompt, 'reason', 'prompt should request reason field');
   assertIncludes(prompt, 'concerns', 'prompt should request concerns field');

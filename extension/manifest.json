@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "BOSS直聘AI简历初筛助手",
+  "version": "1.0.0",
+  "description": "自动分析BOSS直聘在线简历，AI初筛不匹配的候选人",
+  "permissions": ["storage"],
+  "host_permissions": ["https://api.deepseek.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.zhipin.com/*", "https://zhipin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

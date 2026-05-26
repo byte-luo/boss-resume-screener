@@ -104,7 +104,30 @@
         });
 
         // 模拟 Tampermonkey GM API
-        window.__GM_STORAGE__ = {};
+        window.__GM_STORAGE__ = {
+            screener_config: JSON.stringify({
+                apiKey: 'sk-local-debug',
+                model: 'deepseek-chat',
+                apiTimeout: 15000,
+                maxRetries: 2,
+                jobTitle: '高级前端工程师',
+                requiredSkills: ['React', 'TypeScript'],
+                skillMatchMode: 'any',
+                minYears: 3,
+                maxYears: -1,
+                requiredEducation: '本科',
+                targetCities: ['北京', '上海'],
+                autoRejectIf: {
+                    skillIrrelevant: true,
+                    yearsTooLow: true,
+                    yearsTooHigh: false,
+                    educationMismatch: true,
+                    cityMismatch: true
+                },
+                enableQuickReply: true,
+                quickReplyText: '你好，看了你的在线简历感觉比较匹配，方便发一份详细的附件简历吗？'
+            })
+        };
 
         function GM_setValue(key, value) {
             window.__GM_STORAGE__[key] = value;
