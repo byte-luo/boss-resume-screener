@@ -28,19 +28,19 @@ test('serialize roundtrip', () => {
 test('validate detects empty apiKey', () => {
   const errors = validateConfig({ ...DEFAULT_CONFIG, apiKey: '' });
   assertTrue(errors.length > 0, 'should have errors');
-  assertIncludes(errors.join(','), 'API Key', 'error should mention API Key');
+  assertIncludes(errors.join(','), 'API密钥', 'error should mention API密钥');
 });
 
 test('validate detects negative minYears', () => {
   const errors = validateConfig({ ...DEFAULT_CONFIG, minYears: -1 });
   assertTrue(errors.length > 0, 'should have errors');
-  assertIncludes(errors.join(','), 'minYears', 'error should mention minYears');
+  assertIncludes(errors.join(','), '最低工作年限', 'error should mention 最低工作年限');
 });
 
 test('validate detects inconsistent maxYears', () => {
   const errors = validateConfig({ ...DEFAULT_CONFIG, minYears: 5, maxYears: 3 });
   assertTrue(errors.length > 0, 'should have errors');
-  assertIncludes(errors.join(','), 'maxYears', 'error should mention maxYears');
+  assertIncludes(errors.join(','), '最高工作年限', 'error should mention 最高工作年限');
 });
 
 test('validate passes valid config', () => {
