@@ -299,6 +299,77 @@ if (typeof module !== 'undefined' && module.exports) {
     // 模块4: AI筛选引擎
     // ==========================================
 
+    function callDeepSeek(config, prompt, onSuccess, onError) {
+        GM_xmlhttpRequest({
+            method: 'POST',
+            url: 'https://api.deepseek.com/chat/completions',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + config.apiKey
+            },
+            data: JSON.stringify({
+                model: config.model,
+                messages: [
+                    { role: 'system', content: '你是一位资深HR，请根据职位要求对候选人简历进行初筛，输出JSON格式结果。' },
+                    { role: 'user', content: prompt }
+                ],
+                temperature: 0.3,
+                max_tokens: 500
+            }),
+            timeout: config.apiTimeout || 15000,
+            onload: function(response) {
+                try {
+                    const data = JSON.parse(response.responseText);
+                    if (data.error) {
+                        onError('API错误: ' + (data.error.message || JSON.stringify(data.error)));
+                        return;
+                    }
+                    const rawContent = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+                    if (typeof rawContent !== 'string') {
+                        onError('API返回格式异常');
+                        return;
+                    }
+                    const result = parseAIResponse(rawContent);
+                    onSuccess(result);
+                } catch (e) {
+                    onError('解析响应失败: ' + e.message);
+                }
+            },
+            onerror: function() {
+                onError('网络请求失败，请检查网络连接');
+            },
+            ontimeout: function() {
+                onError('请求超时，请稍后重试');
+            }
+        });
+    }
+
+    function analyzeResume(config, resumeText, onComplete) {
+        const prompt = buildPrompt(config, resumeText);
+        const maxRetries = typeof config.maxRetries === 'number' ? config.maxRetries : 2;
+        let attempt = 0;
+
+        function tryCall() {
+            callDeepSeek(config, prompt, function(result) {
+                onComplete(result);
+            }, function(errMsg) {
+                attempt++;
+                if (attempt <= maxRetries) {
+                    console.log('[AI简历筛选] 第' + attempt + '次重试...');
+                    tryCall();
+                } else {
+                    onComplete({
+                        worth_viewing: false,
+                        reason: errMsg,
+                        concerns: ''
+                    });
+                }
+            });
+        }
+
+        tryCall();
+    }
+
     // ==========================================
     // 模块5: 结果渲染器（含配置面板）
     // ==========================================
@@ -539,18 +610,141 @@ if (typeof module !== 'undefined' && module.exports) {
         document.body.appendChild(btn);
     }
 
+    function escapeHtml(text) {
+        if (typeof text !== 'string') return '';
+        return text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function insertTextToChatInput(text) {
+        const selectors = [
+            'textarea[placeholder*="输入"]',
+            '.chat-input textarea',
+            '[contenteditable="true"]',
+            'input[type="text"]'
+        ];
+        for (const sel of selectors) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            if (el.tagName.toLowerCase() === 'input' || el.tagName.toLowerCase() === 'textarea') {
+                el.value = text;
+            } else {
+                el.textContent = text;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+        }
+        alert('未找到聊天输入框，请手动粘贴话术');
+    }
+
+    function createResultCard(result, candidateId) {
+        const existing = document.getElementById('ai-screener-result-card');
+        if (existing) existing.remove();
+
+        const card = document.createElement('div');
+        card.id = 'ai-screener-result-card';
+        card.setAttribute('data-candidate-id', candidateId);
+
+        const isGood = result.worth_viewing === true;
+        const bg = isGood ? '#e8f5e9' : '#ffebee';
+        const borderColor = isGood ? '#4caf50' : '#f44336';
+        const statusText = isGood ? '✅ 值得查看' : '❌ 不匹配';
+
+        let html = '';
+        html += '<div style="font-weight:bold;font-size:15px;margin-bottom:6px;">' + escapeHtml(statusText) + '</div>';
+        html += '<div style="font-size:13px;line-height:1.5;margin-bottom:6px;">' + escapeHtml(result.reason || '') + '</div>';
+        if (result.concerns) {
+            html += '<div style="font-size:12px;color:#555;line-height:1.4;">顾虑：' + escapeHtml(result.concerns) + '</div>';
+        }
+
+        const config = loadConfig();
+        if (isGood && config.enableQuickReply) {
+            html += '<button id="ai-screener-quick-reply" style="margin-top:10px;padding:6px 12px;font-size:13px;border:none;border-radius:4px;background:#00b38a;color:#fff;cursor:pointer;">发送索要简历话术</button>';
+        }
+
+        card.innerHTML = html;
+        card.style.cssText = 'position:fixed;top:80px;right:20px;z-index:99998;max-width:320px;padding:14px 16px;border-radius:8px;border:1px solid ' + borderColor + ';background:' + bg + ';box-shadow:0 4px 12px rgba(0,0,0,0.12);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;';
+
+        document.body.appendChild(card);
+
+        const quickReplyBtn = document.getElementById('ai-screener-quick-reply');
+        if (quickReplyBtn) {
+            quickReplyBtn.addEventListener('click', function() {
+                insertTextToChatInput(config.quickReplyText || '');
+            });
+        }
+    }
+
     // ==========================================
     // 初始化入口
     // ==========================================
-    console.log('[AI简历筛选] 脚本已加载');
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function() {
-            injectStyles();
-            createSettingsButton();
+    function handlePageChange() {
+        const candidateId = getCandidateId();
+        if (ANALYZED_CACHE.has(candidateId)) {
+            createResultCard(ANALYZED_CACHE.get(candidateId), candidateId);
+            return;
+        }
+
+        waitForResumeContainer().then(function(found) {
+            if (!found) {
+                console.log('[AI简历筛选] 未检测到简历容器');
+                return;
+            }
+
+            const config = loadConfig();
+            if (!config.apiKey) {
+                console.log('[AI简历筛选] 未配置API密钥，跳过分析');
+                return;
+            }
+
+            const resumeText = extractResumeText();
+            if (!resumeText || resumeText.length < 100) {
+                const fallback = { worth_viewing: false, reason: '简历内容过少，无法评估', concerns: '' };
+                ANALYZED_CACHE.set(candidateId, fallback);
+                createResultCard(fallback, candidateId);
+                return;
+            }
+
+            analyzeResume(config, resumeText, function(result) {
+                ANALYZED_CACHE.set(candidateId, result);
+                createResultCard(result, candidateId);
+            });
         });
-    } else {
+    }
+
+    function init() {
         injectStyles();
         createSettingsButton();
+
+        const observer = new MutationObserver(function() {
+            handlePageChange();
+        });
+        if (document.body) {
+            observer.observe(document.body, { childList: true, subtree: true });
+        } else {
+            document.addEventListener('DOMContentLoaded', function onDom() {
+                document.removeEventListener('DOMContentLoaded', onDom);
+                if (document.body) {
+                    observer.observe(document.body, { childList: true, subtree: true });
+                }
+            });
+        }
+
+        handlePageChange();
+    }
+
+    console.log('[AI简历筛选] 脚本已加载');
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
     }
 })();
