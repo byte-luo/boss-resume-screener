@@ -171,6 +171,49 @@ if (typeof module !== 'undefined' && module.exports) {
     // 模块1: 配置管理
     // ==========================================
 
+    function loadConfig() {
+        const raw = GM_getValue('screener_config', '');
+        return deserializeConfig(raw);
+    }
+
+    function saveConfigFromUI() {
+        const config = {
+            apiKey: document.querySelector('#ai-screener-api-key').value.trim(),
+            model: 'deepseek-chat',
+            apiTimeout: 15000,
+            maxRetries: 2,
+            jobTitle: document.querySelector('#ai-screener-job-title').value.trim(),
+            requiredSkills: document.querySelector('#ai-screener-skills').value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+            skillMatchMode: document.querySelector('#ai-screener-skill-mode').value,
+            minYears: parseInt(document.querySelector('#ai-screener-min-years').value, 10) || 0,
+            maxYears: document.querySelector('#ai-screener-max-years').value === '' ? -1 : parseInt(document.querySelector('#ai-screener-max-years').value, 10),
+            requiredEducation: document.querySelector('#ai-screener-education').value,
+            targetCities: document.querySelector('#ai-screener-cities').value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+            autoRejectIf: {
+                skillIrrelevant: true,
+                yearsTooLow: true,
+                yearsTooHigh: false,
+                educationMismatch: true,
+                cityMismatch: true
+            },
+            enableQuickReply: document.querySelector('#ai-screener-enable-reply').checked,
+            quickReplyText: document.querySelector('#ai-screener-reply-text').value.trim()
+        };
+
+        const errors = validateConfig(config);
+        const errorBox = document.querySelector('#ai-screener-errors');
+        if (errors.length > 0) {
+            errorBox.textContent = errors.join('；');
+            errorBox.style.display = 'block';
+            return;
+        }
+        errorBox.style.display = 'none';
+
+        GM_setValue('screener_config', serializeConfig(config));
+        alert('设置已保存');
+        hideConfigPanel();
+    }
+
     // ==========================================
     // 模块2: 页面探测器
     // ==========================================
@@ -187,8 +230,254 @@ if (typeof module !== 'undefined' && module.exports) {
     // 模块5: 结果渲染器（含配置面板）
     // ==========================================
 
+    function injectStyles() {
+        if (document.getElementById('ai-screener-styles')) return;
+        const style = document.createElement('style');
+        style.id = 'ai-screener-styles';
+        style.textContent = `
+            #ai-screener-settings-btn {
+                position: fixed;
+                bottom: 24px;
+                right: 24px;
+                z-index: 99999;
+                background: #00b38a;
+                color: #fff;
+                border: none;
+                border-radius: 8px;
+                padding: 12px 16px;
+                font-size: 14px;
+                cursor: pointer;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+                line-height: 1;
+            }
+            #ai-screener-settings-btn:hover {
+                background: #009f7a;
+            }
+            #ai-screener-modal-overlay {
+                position: fixed;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                background: rgba(0,0,0,0.45);
+                z-index: 100000;
+                display: none;
+                align-items: center;
+                justify-content: center;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            }
+            #ai-screener-modal-overlay.active {
+                display: flex;
+            }
+            #ai-screener-modal {
+                background: #fff;
+                width: 420px;
+                max-width: 92vw;
+                max-height: 90vh;
+                border-radius: 12px;
+                padding: 24px;
+                box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+                overflow-y: auto;
+                box-sizing: border-box;
+            }
+            #ai-screener-modal h2 {
+                margin: 0 0 20px 0;
+                font-size: 18px;
+                color: #333;
+            }
+            #ai-screener-modal .form-group {
+                margin-bottom: 14px;
+            }
+            #ai-screener-modal label {
+                display: block;
+                margin-bottom: 6px;
+                font-size: 13px;
+                color: #555;
+                font-weight: 500;
+            }
+            #ai-screener-modal input[type="text"],
+            #ai-screener-modal input[type="password"],
+            #ai-screener-modal input[type="number"],
+            #ai-screener-modal select,
+            #ai-screener-modal textarea {
+                width: 100%;
+                padding: 8px 10px;
+                border: 1px solid #ddd;
+                border-radius: 6px;
+                font-size: 13px;
+                box-sizing: border-box;
+                font-family: inherit;
+            }
+            #ai-screener-modal textarea {
+                resize: vertical;
+                min-height: 60px;
+            }
+            #ai-screener-modal .checkbox-group {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            #ai-screener-modal .checkbox-group input {
+                margin: 0;
+            }
+            #ai-screener-modal .checkbox-group label {
+                margin: 0;
+                font-weight: 400;
+            }
+            #ai-screener-modal .actions {
+                display: flex;
+                justify-content: flex-end;
+                gap: 10px;
+                margin-top: 18px;
+            }
+            #ai-screener-modal .actions button {
+                padding: 8px 16px;
+                border-radius: 6px;
+                border: none;
+                font-size: 13px;
+                cursor: pointer;
+                font-family: inherit;
+            }
+            #ai-screener-modal .btn-save {
+                background: #00b38a;
+                color: #fff;
+            }
+            #ai-screener-modal .btn-save:hover {
+                background: #009f7a;
+            }
+            #ai-screener-modal .btn-cancel {
+                background: #f0f0f0;
+                color: #555;
+            }
+            #ai-screener-modal .btn-cancel:hover {
+                background: #e0e0e0;
+            }
+            #ai-screener-errors {
+                color: #d32f2f;
+                font-size: 13px;
+                margin-bottom: 10px;
+                display: none;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function createConfigPanel() {
+        if (document.getElementById('ai-screener-modal-overlay')) return;
+
+        const overlay = document.createElement('div');
+        overlay.id = 'ai-screener-modal-overlay';
+        overlay.innerHTML = `
+            <div id="ai-screener-modal">
+                <h2>AI筛选设置</h2>
+                <div id="ai-screener-errors"></div>
+                <div class="form-group">
+                    <label for="ai-screener-api-key">DeepSeek API密钥 *</label>
+                    <input type="password" id="ai-screener-api-key" placeholder="请输入API密钥">
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-job-title">岗位名称</label>
+                    <input type="text" id="ai-screener-job-title" placeholder="例如：高级前端工程师">
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-skills">要求技能（逗号分隔）</label>
+                    <input type="text" id="ai-screener-skills" placeholder="例如：React, Node.js, TypeScript">
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-skill-mode">技能匹配模式</label>
+                    <select id="ai-screener-skill-mode">
+                        <option value="any">任意一项命中</option>
+                        <option value="all">必须全部命中</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-min-years">最低工作年限</label>
+                    <input type="number" id="ai-screener-min-years" min="0" value="0">
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-max-years">最高工作年限（留空表示不限）</label>
+                    <input type="number" id="ai-screener-max-years" min="-1" placeholder="不限">
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-education">学历要求</label>
+                    <select id="ai-screener-education">
+                        <option value="不限">不限</option>
+                        <option value="大专">大专</option>
+                        <option value="本科">本科</option>
+                        <option value="硕士">硕士</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-cities">目标城市（逗号分隔）</label>
+                    <input type="text" id="ai-screener-cities" placeholder="例如：北京, 上海">
+                </div>
+                <div class="form-group checkbox-group">
+                    <input type="checkbox" id="ai-screener-enable-reply" checked>
+                    <label for="ai-screener-enable-reply">启用快捷话术</label>
+                </div>
+                <div class="form-group">
+                    <label for="ai-screener-reply-text">自定义话术</label>
+                    <textarea id="ai-screener-reply-text" placeholder="请输入快捷话术内容"></textarea>
+                </div>
+                <div class="actions">
+                    <button class="btn-cancel" id="ai-screener-btn-cancel">取消</button>
+                    <button class="btn-save" id="ai-screener-btn-save">保存</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) hideConfigPanel();
+        });
+        document.getElementById('ai-screener-btn-cancel').addEventListener('click', hideConfigPanel);
+        document.getElementById('ai-screener-btn-save').addEventListener('click', saveConfigFromUI);
+    }
+
+    function showConfigPanel() {
+        createConfigPanel();
+        const config = loadConfig();
+        document.getElementById('ai-screener-api-key').value = config.apiKey || '';
+        document.getElementById('ai-screener-job-title').value = config.jobTitle || '';
+        document.getElementById('ai-screener-skills').value = (config.requiredSkills || []).join(', ');
+        document.getElementById('ai-screener-skill-mode').value = config.skillMatchMode || 'any';
+        document.getElementById('ai-screener-min-years').value = config.minYears !== undefined ? config.minYears : 0;
+        document.getElementById('ai-screener-max-years').value = config.maxYears !== -1 ? config.maxYears : '';
+        document.getElementById('ai-screener-education').value = config.requiredEducation || '不限';
+        document.getElementById('ai-screener-cities').value = (config.targetCities || []).join(', ');
+        document.getElementById('ai-screener-enable-reply').checked = config.enableQuickReply !== false;
+        document.getElementById('ai-screener-reply-text').value = config.quickReplyText || '';
+        document.getElementById('ai-screener-errors').style.display = 'none';
+        document.getElementById('ai-screener-modal-overlay').classList.add('active');
+    }
+
+    function hideConfigPanel() {
+        const overlay = document.getElementById('ai-screener-modal-overlay');
+        if (overlay) overlay.classList.remove('active');
+    }
+
+    function createSettingsButton() {
+        if (document.getElementById('ai-screener-settings-btn')) return;
+        const btn = document.createElement('button');
+        btn.id = 'ai-screener-settings-btn';
+        btn.textContent = '⚙️ AI筛选设置';
+        btn.addEventListener('click', showConfigPanel);
+        document.body.appendChild(btn);
+    }
+
     // ==========================================
     // 初始化入口
     // ==========================================
     console.log('[AI简历筛选] 脚本已加载');
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+            injectStyles();
+            createSettingsButton();
+        });
+    } else {
+        injectStyles();
+        createSettingsButton();
+    }
 })();
