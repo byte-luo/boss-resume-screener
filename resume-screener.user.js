@@ -218,9 +218,82 @@ if (typeof module !== 'undefined' && module.exports) {
     // 模块2: 页面探测器
     // ==========================================
 
+    const ANALYZED_CACHE = new Map();
+
+    function getCandidateId() {
+        const urlMatch = location.href.match(/[?&]uid=([^&#]+)/);
+        if (urlMatch) return decodeURIComponent(urlMatch[1]);
+
+        const dataEl = document.querySelector('[data-uid], [data-user-id]');
+        if (dataEl) {
+            return dataEl.getAttribute('data-uid') || dataEl.getAttribute('data-user-id') || location.href;
+        }
+
+        return location.href;
+    }
+
+    function isResumePage() {
+        const bodyText = document.body ? document.body.innerText : '';
+        const hasResumeSections = /工作经历|项目经历|教育经历/.test(bodyText);
+
+        const nameEl = document.querySelector('.name, .geek-name, .resume-name, h1');
+        const hasName = !!(nameEl && nameEl.innerText.trim());
+
+        return hasResumeSections && hasName;
+    }
+
     // ==========================================
     // 模块3: 简历提取器
     // ==========================================
+
+    function extractResumeText() {
+        const selectors = ['.resume-content', '.geek-resume', '.chat-resume-panel', '.resume-detail', '.main-content'];
+        for (const sel of selectors) {
+            const el = document.querySelector(sel);
+            if (el && el.innerText && el.innerText.trim().length > 100) {
+                return el.innerText.trim();
+            }
+        }
+
+        const clone = document.body.cloneNode(true);
+        const removeTags = clone.querySelectorAll('script, style, nav, header, footer');
+        removeTags.forEach(n => n.remove());
+        const text = clone.innerText ? clone.innerText.trim() : '';
+        return text.length > 100 ? text : '';
+    }
+
+    function waitForResumeContainer() {
+        return new Promise((resolve) => {
+            if (isResumePage()) {
+                resolve(true);
+                return;
+            }
+
+            const observer = new MutationObserver(() => {
+                if (isResumePage()) {
+                    observer.disconnect();
+                    resolve(true);
+                }
+            });
+
+            if (document.body) {
+                observer.observe(document.body, { childList: true, subtree: true });
+            } else {
+                // body 尚未就绪时短暂等待后再尝试
+                document.addEventListener('DOMContentLoaded', function onDom() {
+                    document.removeEventListener('DOMContentLoaded', onDom);
+                    if (document.body) {
+                        observer.observe(document.body, { childList: true, subtree: true });
+                    }
+                });
+            }
+
+            setTimeout(() => {
+                observer.disconnect();
+                resolve(false);
+            }, 10000);
+        });
+    }
 
     // ==========================================
     // 模块4: AI筛选引擎

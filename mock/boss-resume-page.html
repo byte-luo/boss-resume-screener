@@ -40,42 +40,69 @@
             line-height: 1.6;
             color: #333;
         }
+        #load-resume-btn {
+            display: inline-block;
+            padding: 10px 20px;
+            font-size: 14px;
+            color: #fff;
+            background: #00b38a;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            margin-bottom: 16px;
+        }
+        #load-resume-btn:hover {
+            background: #009f7a;
+        }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="resume-content">
-            <h1>张三</h1>
-            <div class="meta">男 | 28岁 | 本科 | 5年经验 | 北京</div>
-
-            <section>
-                <h2>求职意向</h2>
-                <p>期望职位：高级前端工程师<br>期望城市：北京 / 上海<br>期望薪资：25k-35k</p>
-            </section>
-
-            <section>
-                <h2>工作经历</h2>
-                <p><strong>某互联网公司</strong>（2019.07 - 至今）<br>前端开发工程师<br>负责公司核心产品的前端架构设计与开发，主导React技术栈升级，优化首屏加载性能提升40%。</p>
-            </section>
-
-            <section>
-                <h2>项目经历</h2>
-                <p><strong>企业级SaaS平台</strong><br>技术栈：React, TypeScript, Ant Design, Webpack<br>描述：从零搭建前端工程化体系，实现组件库沉淀，支撑10+业务线快速迭代。</p>
-            </section>
-
-            <section>
-                <h2>教育经历</h2>
-                <p>某理工大学 - 计算机科学与技术（本科）<br>2015.09 - 2019.06</p>
-            </section>
-
-            <section>
-                <h2>技能标签</h2>
-                <p>React, Vue, TypeScript, Node.js, Webpack, Git, 性能优化</p>
-            </section>
-        </div>
+        <button id="load-resume-btn">加载简历</button>
+        <div id="resume-placeholder"></div>
     </div>
 
     <script>
+        // 模拟 SPA 行为：点击按钮后动态注入简历内容
+        document.getElementById('load-resume-btn').addEventListener('click', function () {
+            const placeholder = document.getElementById('resume-placeholder');
+            if (placeholder.querySelector('.resume-content')) return;
+
+            const resumeDiv = document.createElement('div');
+            resumeDiv.className = 'resume-content';
+            resumeDiv.setAttribute('data-uid', 'mock-candidate-001');
+            resumeDiv.innerHTML = `
+                <h1>张三</h1>
+                <div class="meta">男 | 28岁 | 本科 | 5年经验 | 北京</div>
+
+                <section>
+                    <h2>求职意向</h2>
+                    <p>期望职位：高级前端工程师<br>期望城市：北京 / 上海<br>期望薪资：25k-35k</p>
+                </section>
+
+                <section>
+                    <h2>工作经历</h2>
+                    <p><strong>某互联网公司</strong>（2019.07 - 至今）<br>前端开发工程师<br>负责公司核心产品的前端架构设计与开发，主导React技术栈升级，优化首屏加载性能提升40%。</p>
+                </section>
+
+                <section>
+                    <h2>项目经历</h2>
+                    <p><strong>企业级SaaS平台</strong><br>技术栈：React, TypeScript, Ant Design, Webpack<br>描述：从零搭建前端工程化体系，实现组件库沉淀，支撑10+业务线快速迭代。</p>
+                </section>
+
+                <section>
+                    <h2>教育经历</h2>
+                    <p>某理工大学 - 计算机科学与技术（本科）<br>2015.09 - 2019.06</p>
+                </section>
+
+                <section>
+                    <h2>技能标签</h2>
+                    <p>React, Vue, TypeScript, Node.js, Webpack, Git, 性能优化</p>
+                </section>
+            `;
+            placeholder.appendChild(resumeDiv);
+        });
+
         // 模拟 Tampermonkey GM API
         window.__GM_STORAGE__ = {};
 
