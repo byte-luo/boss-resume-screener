@@ -80,22 +80,35 @@
             eduText = eduLevels.slice(eduIdx).join('、') + '（最低' + config.requiredEducation + '，及以上均接受）';
         }
 
+        var skillModeText = config.skillMatchMode === 'all'
+            ? '必须全部命中（缺一不可，简历中未明确提到的技能视为不具备）'
+            : '任一中即可';
+
         return '岗位：' + (config.jobTitle || '未指定') + '\n' +
-            '技能：' + ((config.requiredSkills || []).join(',') || '无') +
-            '（' + (config.skillMatchMode === 'all' ? '需全部命中' : '任一中即可') + '）\n' +
+            '技能要求：' + ((config.requiredSkills || []).join('、') || '无') +
+            '（匹配模式：' + skillModeText + '）\n' +
             '年限：最低' + config.minYears + '年' + (config.maxYears > 0 ? '，最高' + config.maxYears + '年' : '，无上限') + '\n' +
             '学历：' + eduText + '\n' +
             '城市：' + ((config.targetCities || []).join(',') || '不限') + '\n' +
             '淘汰规则：' + (rejectRules.join(',') || '无') + '\n\n' +
             '简历：\n' + resumeText + '\n\n' +
-            '注意：1）如简历未明确写"X年经验"，请根据每段工作经历的起止时间计算总年限（如2019.07-至今=3年）；' +
-            '2）学历要求为最低要求，达到或超过该学历均视为满足。' +
-            '严格按规则判断，不匹配直接淘汰。只返回JSON：{"worth_viewing":bool,"reason":"str","concerns":"str"}';
+            '【筛选规则——必须严格遵守】\n' +
+            '1. 你只能基于上面提供的简历文本进行判断，严禁基于常识、假设或推测。\n' +
+            '2. 技能判断：必须从简历原文中找到明确提到该项技能的证据才算命中。如果简历中没有明确提到某项技能，即使该岗位通常需要这项技能，也必须视为不具备。\n' +
+            '3. 工作年限：如简历未明确写"X年经验"，请根据每段工作经历的起止时间计算总年限。\n' +
+            '4. 学历：要求为最低学历，达到或超过该学历均视为满足。\n' +
+            '5. 你必须在返回的JSON中提供两个数组字段：\n' +
+            '   - "matched_skills"：简历中明确提到的、匹配岗位要求的技能清单\n' +
+            '   - "missing_skills"：岗位要求但简历中未明确提到的技能清单\n' +
+            '6. reason 中必须说明哪些技能命中、哪些缺失。\n\n' +
+            '只返回JSON：{"worth_viewing":bool,"matched_skills":[],"missing_skills":[],"reason":"str","concerns":"str"}';
     }
 
     function parseAIResponse(rawText) {
         var fallback = {
             worth_viewing: false,
+            matched_skills: [],
+            missing_skills: [],
             reason: 'AI返回格式异常，建议手动查看',
             concerns: ''
         };
@@ -113,8 +126,17 @@
         if (typeof parsed !== 'object' || parsed === null) return fallback;
         if (typeof parsed.worth_viewing !== 'boolean') return fallback;
 
+        function toStringArray(val) {
+            if (Array.isArray(val)) {
+                return val.filter(function(v) { return typeof v === 'string'; });
+            }
+            return [];
+        }
+
         return {
             worth_viewing: parsed.worth_viewing,
+            matched_skills: toStringArray(parsed.matched_skills),
+            missing_skills: toStringArray(parsed.missing_skills),
             reason: typeof parsed.reason === 'string' ? parsed.reason : '',
             concerns: typeof parsed.concerns === 'string' ? parsed.concerns : ''
         };
@@ -144,14 +166,24 @@
     var ANALYZING_SET = {};
     var DETECTION_FAILED = {};
 
+    // 简历可能出现在页面或弹窗中
+    var RESUME_SELECTORS = [
+        '.resume-content', '.geek-resume', '.chat-resume-panel',
+        '.resume-detail', '.detail-card',
+        '.dialog-content', '.dialog-body', '.dialog-main',
+        '[class*="dialog"]', '[class*="modal"]', '[role="dialog"]'
+    ];
+
     function getCandidateId() {
         var urlMatch = location.href.match(/[?&]uid=([^&#]+)/);
         if (urlMatch) return decodeURIComponent(urlMatch[1]);
 
-        var container = document.querySelector('.resume-content, .geek-resume, .chat-resume-panel, .resume-detail, .detail-card');
-        if (container) {
-            var uid = container.getAttribute('data-uid') || container.getAttribute('data-user-id');
-            if (uid) return uid;
+        for (var i = 0; i < RESUME_SELECTORS.length; i++) {
+            var container = document.querySelector(RESUME_SELECTORS[i]);
+            if (container) {
+                var uid = container.getAttribute('data-uid') || container.getAttribute('data-user-id');
+                if (uid) return uid;
+            }
         }
         return location.href;
     }
@@ -165,16 +197,19 @@
     }
 
     function isResumePage() {
-        var container = document.querySelector('.resume-content, .geek-resume, .chat-resume-panel, .resume-detail, .detail-card');
-        if (!container) return false;
-        var text = container.innerText || '';
-        return /工作经历|项目经历|教育经历/.test(text) && text.length > 100;
+        for (var i = 0; i < RESUME_SELECTORS.length; i++) {
+            var el = document.querySelector(RESUME_SELECTORS[i]);
+            if (el) {
+                var text = el.innerText || '';
+                if (/工作经历|项目经历|教育经历/.test(text) && text.length > 100) return true;
+            }
+        }
+        return false;
     }
 
     function extractResumeText() {
-        var selectors = ['.resume-content', '.geek-resume', '.chat-resume-panel', '.resume-detail', '.main-content'];
-        for (var i = 0; i < selectors.length; i++) {
-            var el = document.querySelector(selectors[i]);
+        for (var i = 0; i < RESUME_SELECTORS.length; i++) {
+            var el = document.querySelector(RESUME_SELECTORS[i]);
             if (el && el.innerText && el.innerText.trim().length > 100) {
                 return el.innerText.trim();
             }
@@ -469,6 +504,14 @@
         var html = '';
         html += '<div style="font-weight:bold;font-size:15px;margin-bottom:6px;">' + escapeHtml(statusText) + '</div>';
         html += '<div style="font-size:13px;line-height:1.5;margin-bottom:6px;">' + escapeHtml(result.reason || '') + '</div>';
+
+        if (result.matched_skills && result.matched_skills.length > 0) {
+            html += '<div style="font-size:12px;color:#2e7d32;line-height:1.4;margin-bottom:4px;">✓ 命中技能：' + escapeHtml(result.matched_skills.join('、')) + '</div>';
+        }
+        if (result.missing_skills && result.missing_skills.length > 0) {
+            html += '<div style="font-size:12px;color:#c62828;line-height:1.4;margin-bottom:4px;">✗ 缺失技能：' + escapeHtml(result.missing_skills.join('、')) + '</div>';
+        }
+
         if (result.concerns) {
             html += '<div style="font-size:12px;color:#555;line-height:1.4;">顾虑：' + escapeHtml(result.concerns) + '</div>';
         }
@@ -537,6 +580,13 @@
 
                     analyzeResume(config, resumeText, function(result) {
                         delete ANALYZING_SET[candidateId];
+
+                        // 二次校验：all 模式下，如果有缺失技能，强制淘汰（防止 AI 幻觉）
+                        if (config.skillMatchMode === 'all' && result.missing_skills && result.missing_skills.length > 0) {
+                            result.worth_viewing = false;
+                            result.reason = '【硬性条件未满足】缺失技能：' + result.missing_skills.join('、') + '。' + result.reason;
+                        }
+
                         ANALYZED_CACHE[candidateId] = result;
                         createResultCard(result, candidateId);
                     });
@@ -557,22 +607,54 @@
             injectStyles();
             createSettingsButton();
 
+            // 监听「在线简历」等按钮点击：弹窗是 SPA 行为，URL 不变
+            document.addEventListener('click', function(e) {
+                var target = e.target.closest('button, a, span, div');
+                if (!target) return;
+                var text = (target.innerText || target.textContent || '').trim();
+                if (/在线简历|查看简历|简历|查看在线简历/.test(text)) {
+                    // 延迟让弹窗渲染完成
+                    setTimeout(function() {
+                        ANALYZED_CACHE = {};
+                        ANALYZING_SET = {};
+                        DETECTION_FAILED = {};
+                        var oldCard = document.getElementById('ai-screener-result-card');
+                        if (oldCard) oldCard.remove();
+                        handlePageChange();
+                    }, 800);
+                }
+            });
+
             setTimeout(function() {
                 try {
                     if (pollTimer) clearInterval(pollTimer);
 
                     var lastCandidateId = getCandidateId();
+                    var lastHasResume = false;
                     pollTimer = setInterval(function() {
                         try {
                             var candidateId = getCandidateId();
+                            var hasResume = isResumePage();
                             if (candidateId !== lastCandidateId) {
+                                // URL 变了（切换候选人）
                                 lastCandidateId = candidateId;
+                                lastHasResume = hasResume;
                                 ANALYZED_CACHE = {};
                                 ANALYZING_SET = {};
                                 DETECTION_FAILED = {};
                                 var oldCard = document.getElementById('ai-screener-result-card');
                                 if (oldCard) oldCard.remove();
                                 if (isResumeUrl()) handlePageChange();
+                            } else if (!lastHasResume && hasResume) {
+                                // URL 没变，但弹窗出现了简历（点击在线简历按钮后）
+                                lastHasResume = true;
+                                DETECTION_FAILED = {};
+                                handlePageChange();
+                            } else if (lastHasResume && !hasResume) {
+                                // 弹窗关闭，简历消失
+                                lastHasResume = false;
+                                var oldCard = document.getElementById('ai-screener-result-card');
+                                if (oldCard) oldCard.remove();
                             }
                         } catch (e) {}
                     }, 500);
